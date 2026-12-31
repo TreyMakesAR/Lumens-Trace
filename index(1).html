@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#182f47">
+<title>Lumen Trace • Bellweather</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;overflow:hidden;overscroll-behavior:none;color:#fff6de;background:#132938;font:15px system-ui;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+canvas,header,footer,#story{position:fixed;width:100%;left:0}
+canvas{height:100%;touch-action:none;cursor:pointer}
+header{top:0;padding:calc(18px + env(safe-area-inset-top)) max(18px,env(safe-area-inset-right),5vw) 10vh max(18px,env(safe-area-inset-left),5vw);background:linear-gradient(#071b31cf,transparent);pointer-events:none;display:flex;align-items:center;justify-content:space-between}
+h1{font:normal clamp(29px,4vw,54px) Georgia;letter-spacing:.03em;margin:0 0 6px}
+#place{letter-spacing:.15em;font-size:11px;text-transform:uppercase;color:#ffdb9d}
+nav,.row{display:flex;gap:7px;justify-content:center;pointer-events:auto}
+footer{bottom:0;padding:20px max(8px,env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));text-align:center;background:linear-gradient(transparent,#071622ed 45%);pointer-events:none}
+button{color:inherit;font:500 14px system-ui;background:#122b40ee;border:1px solid #fff6de55;border-radius:32px;cursor:pointer;touch-action:none;min-width:46px;min-height:48px;padding:0 19px;display:flex;align-items:center;justify-content:center;gap:6px}
+nav button{padding:0;width:48px}
+svg{width:21px;height:21px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#trace{background:#ffdfa1;color:#152f42}
+#trace[aria-pressed=true]{background:#fff2d5;box-shadow:0 0 16px #ffdea899}
+button:active,nav button[aria-pressed=true]{background:#ffdfa1;color:#152f42}
+button:focus-visible{outline:3px solid white}
+button:disabled{cursor:default}
+#mood:before{content:'';width:10px;height:10px;border-radius:50%;background:var(--tone);box-shadow:0 0 9px var(--tone)}
+#story{top:21%;text-align:center;pointer-events:none;font:italic clamp(18px,2vw,25px)/1.35 Georgia;text-shadow:0 1px 4px #111;padding:0 6%}
+#story span{display:inline-block;max-width:540px;border-radius:16px;padding:10px 17px;background:#112839bf}
+#story span:empty{display:none}
+#hint{margin-bottom:12px;font-size:13px;text-shadow:0 1px 3px black}
+@media(max-width:650px){
+ .row{gap:5px}button{padding:0 6px;font-size:12px;min-height:52px}nav button{min-height:46px;width:46px}
+ #left,#right{width:13vw}#trace,#use{width:20vw}#mood{width:25vw}
+ #hint{font-size:12px;margin-bottom:9px}#mood{flex-direction:column;gap:3px}
+}
+@media(max-height:540px){
+ header{padding-top:max(7px,env(safe-area-inset-top))}h1{font-size:23px;margin-bottom:2px}
+ #story{top:23%;font-size:16px}#story span{padding:5px 12px}
+ footer{padding-top:0;padding-bottom:max(5px,env(safe-area-inset-bottom))}
+ #hint{display:none}button,nav button{min-height:44px}
+}
+@media(max-height:640px) and (orientation:portrait){#hint{display:none}}
+</style>
+<canvas id="scene" aria-label="Tap either side of the walker to move along the waterfront"></canvas>
+<header><div><h1>Lumen Trace</h1><div id="place"></div></div>
+<nav>
+<button id="weather" aria-pressed="false" aria-label="Toggle rain" title="Rain (R)"><svg viewBox="0 0 24 24"><path d="M6 14a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 0 1 1 7M8 13l-2 5m7-5-3 8m8-8-2 5"/></svg></button>
+<button id="sound" aria-pressed="false" aria-label="Toggle sound" title="Ocean and rain sound"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3z"/><path id="waves" d="M16 9l6 6m0-6-6 6"/></svg></button>
+</nav></header>
+<div id="story"><span id="caption" role="status"></span></div>
+<footer><div id="hint"></div><div class="row">
+<button id="left" aria-label="Walk left"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+<button id="right" aria-label="Walk right"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+<button id="trace" aria-pressed="false">Trace</button>
+<button id="mood" title="Change thread color">Hope</button>
+<button id="use">Listen</button>
+</div></footer>
+<script>
+
+// EDIT HERE — positions are measured along the waterfront.
+const speed=145, end=3600;
+const stops=[
+ [100,"Ferry Landing","The boat has gone. Its wake still rocks the empty slip."],
+ [740,"Washhouse","Two oilskins by the stove. Only one is wet."],
+ [1390,"Old School","Inside the lid of a desk, two initials. M + E."],
+ [2030,"Salt Pines","Someone has tucked a tin of hinge oil into the fork of a pine."],
+ [2700,"Lookout","The brass plate reads ‘For Elsie, who always saved me a seat.’"],
+ [3450,"Market Square","Six benches along the sea wall. This morning, six different people came to dry them."]
+];
+const colors={Hope:'#ffe08a',Curiosity:'#84fff0',Nostalgia:'#ffae87',Loneliness:'#b5baff',Neutral:'#fffefa'};
+const $=id=>document.getElementById(id), c=$('scene'),g=c.getContext('2d');
+const key='bellweather.v1:'+location.pathname;
+let data={x:100,threads:[],raised:false,mood:'Hope'},saved=true;
+try{Object.assign(data,JSON.parse(localStorage.getItem(key)))}catch{saved=false}
+function save(){try{localStorage.setItem(key,JSON.stringify(data))}catch{saved=false}}
+let target=null,held=null;let W,H,S,t=0,dir=0,active=null,rain=0,wet=false,last=0,until=0,step=0;
+function resize(){
+ S=innerHeight/800;W=innerWidth/S;H=800;
+ let d=Math.min(devicePixelRatio,1.75,Math.sqrt(2300000/(innerWidth*innerHeight)));c.width=innerWidth*d;c.height=innerHeight*d;g.setTransform(S*d,0,0,S*d,0,0)
+}
+onresize=resize;resize();
+function say(s){$('caption').textContent=s;until=t+5}
+function nearest(){return stops.reduce((a,b)=>Math.abs(a[0]-data.x)<Math.abs(b[0]-data.x)?a:b)}
+function toggle(){
+ if(active){active=null;save();say('Your thread rests here. Walk back to see it.')}
+ else{if(data.threads.length>=250)return say('This shore holds 250 threads. All are still here.')
+ active={a:data.x,b:data.x,m:data.mood,date:Date.now(),wet};data.threads.push(active);say('Walk to draw a thread. Tie it wherever you like.')}
+ $('trace').textContent=active?'Tie here':'Trace';$('trace').setAttribute('aria-pressed',!!active)
+}
+$('trace').onclick=toggle;
+$('mood').textContent=data.mood;
+$('mood').onclick=()=>{
+ if(active)return say('Tie this thread before choosing another feeling.')
+ let names=Object.keys(colors);data.mood=names[(names.indexOf(data.mood)+1)%names.length];$('mood').textContent=data.mood;save()
+};
+$('use').onclick=()=>{
+ let [x,name,line]=nearest();
+ if(Math.abs(data.x-x)>105)return say('Walk toward the nearest light.')
+ if(active)toggle();
+ if(x===2700&&wet){data.raised=!data.raised;line=data.raised?'You lift the seat out of the rain. The hinge makes no sound.':'You lower the seat. For a moment, the rain plays on the wood.';save()}
+ else if(x===2700)line+=' Come back in rain.';
+ say(line)
+};
+$('weather').onclick=()=>{wet=!wet;$('weather').setAttribute('aria-pressed',wet);say(wet?'Rain over Bellweather':'The sky clears.')};
+// Tap to walk to the next lamp. A second tap stops the walker.
+c.onclick=e=>{
+ if(target!==null){target=null;dir=0;save();return}
+ let right=e.clientX>innerWidth/2;
+ let stop=(right?stops:[...stops].reverse()).find(([x])=>right?x>data.x+8:x<data.x-8);
+ if(stop){target=stop[0];say('Walking to '+stop[1]+' · Tap to stop')}
+ else say(right?'The road ends here.':'Walk right to explore Bellweather.')
+};
+function release(){held=null;target=null;dir=0;save()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)release()});
+for(let [id,n] of [['left',-1],['right',1]]){
+ let b=$(id);b.onpointerdown=e=>{target=null;held=e.pointerId;b.setPointerCapture(e.pointerId);dir=n};b.onlostpointercapture=e=>{if(held===e.pointerId)release()};b.onclick=e=>{if(!e.detail)data.x=Math.max(0,Math.min(end,data.x+n*40))}
+}
+onkeydown=e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey)return;
+ if(/^(ArrowLeft|ArrowRight|a|d)$/i.test(e.key))target=null;
+ if(['ArrowRight','d','D'].includes(e.key))dir=1;
+ if(['ArrowLeft','a','A'].includes(e.key))dir=-1;
+ if(!e.repeat)({t:toggle,e:()=>$('use').click(),r:()=>$('weather').click()})[e.key.toLowerCase()]?.()
+};
+onkeyup=e=>{if(/^(ArrowLeft|ArrowRight|a|d)$/i.test(e.key)){dir=0;save()}};
+onblur=release;onpagehide=save;
+// Synthetic surf and rain, generated locally after a button press.
+let ctx,surf,drops;
+$('sound').onclick=async()=>{
+ if(!ctx){
+ ctx=new AudioContext();let b=ctx.createBuffer(1,ctx.sampleRate*4,ctx.sampleRate),a=b.getChannelData(0);
+ for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
+ function layer(freq){let src=ctx.createBufferSource(),f=ctx.createBiquadFilter(),v=ctx.createGain();v.gain.value=0;src.buffer=b;src.loop=true;f.frequency.value=freq;src.connect(f).connect(v).connect(ctx.destination);src.start();return v.gain}
+ surf=layer(480);drops=layer(4400);await ctx.resume()
+ }else if(ctx.state==='running')await ctx.suspend();else await ctx.resume();
+ let on=ctx.state==='running';$('sound').setAttribute('aria-pressed',on);
+ $('waves').setAttribute('d',on?'M16 9q3 3 0 6M19 5q7 7 0 14':'M16 9l6 6m0-6-6 6');say(on?'Sound on':'Sound off')
+};
+const sin=Math.sin,cos=Math.cos,rand=i=>Math.abs(sin(i*34.472+17)*843.26)%1;
+function rect(x,y,w,h,k){g.fillStyle=k;g.fillRect(x,y,w,h)}
+function dot(x,y,r,k){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=k;g.fill()}
+function poly(k,...a){g.beginPath();for(let i=0;i<a.length;i+=2)g.lineTo(a[i],a[i+1]);g.fillStyle=k;g.fill()}
+function line(x,y,u,v,k,w=1){g.strokeStyle=k;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(u,v);g.stroke()}
+function glow(x,y,r,k){let f=g.createRadialGradient(x,y,0,x,y,r);f.addColorStop(0,k);f.addColorStop(1,k.slice(0,7)+'00');rect(x-r,y-r,r*2,r*2,f)}
+function grad(y,h,a,b){let f=g.createLinearGradient(0,y,0,y+h);f.addColorStop(0,a);f.addColorStop(1,b);rect(0,y,W,h,f)}
+function pine(x,y,h,k){
+ rect(x-3,y-h,6,h,k);
+ for(let j=0;j<14;j++){let v=j*h/18,w=(.035+j*.014)*h;
+ poly(k,x,y-h+v,x-w,y-h+v+h*.18,x,y-h+v+h*.14,x+w,y-h+v+h*.19)}
+}
+function house(x,y,s,k){
+ g.save();g.translate(x,y);g.scale(s,s);
+ rect(-88,-147,176,147,k);rect(88,-147,75,147,'#344354');
+ rect(60,-224,19,72,'#364053');rect(56,-226,27,7,'#1d3040');
+ poly('#20384a',-106,-142,-46,-217,135,-217,99,-142);
+ poly('#485362',88,-147,131,-217,172,-147);
+ for(let j=0;j<18;j++)line(-84,-140+j*8,87,-140+j*8,'#18233330');
+ for(let i of [-64,-12,41])for(let j of [-119,-54]){
+ rect(i-4,j-4,33,42,'#293744');rect(i,j,25,34,'#ffcb86');
+ line(i+12,j,i+12,j+34,k,3);line(i,j+15,i+25,j+15,k,3);glow(i+12,j+15,38,'#ffb76866')}
+ rect(107,-78,36,78,'#192e3e');dot(135,-38,2,'#ffd582');g.restore()
+}
+function label(id,value){if($(id).textContent!==value)$(id).textContent=value}
+function frame(ms){
+ let dt=Math.min(.06,(ms-last)/1000);last=ms;t+=dt;
+ let old=data.x;
+ if(target!==null)dir=Math.sign(target-data.x);
+ if(target!==null&&Math.abs(target-data.x)<=speed*dt){
+ data.x=target;release();say(nearest()[1]+' · '+(data.x===2700&&wet?'Try the seat':'Press Listen'))
+ }else data.x=Math.max(0,Math.min(end,data.x+dir*speed*dt));step+=(data.x-old)*.057;
+ if(active)active.b=data.x;
+ rain+=(+wet-rain)*dt*1.3;
+ if(ctx){surf.value=.18+.08*sin(t*.9);drops.value=.11*rain}
+ let p=data.x,X=W/2,cam=p-X,sun=W*.69-p*.046;
+ grad(0,410,'#35547a','#ffb58b');glow(sun,303,240,'#ffb366');dot(sun,303,46,'#fff2c4');
+ for(let i=0;i<65;i++)rect((rand(i)*W+t*2)%(W+260)-130,110+rand(i+2)*220,rand(i+6)*210,rand(i+7)*4,'#ffdfbc35');
+ for(let j=0;j<3;j++)for(let i=0;i<W;i+=3){
+ let u=i+p*(.06+j*.05),v=335+j*28+sin(u*.012+j)*32+sin(u*.032)*9+rand(Math.floor(u/6))*5;
+ rect(i,v,4,Math.max(0,409-v),['#aa7e85','#806f81','#536278'][j])}
+ grad(406,205,'#ab8e89','#255065');
+ for(let i=0;i<800;i++){let y=rand(i)*190,x=rand(i+911)*W+sin(t+i)*5;
+ rect(x,409+y,3+rand(i+4)*35,1.6,Math.abs(x-sun)<rand(i+9)*(45+y*.48)?'#ffdb9dba':'#efced84a')}
+ for(let i=0;i<6;i++){let x=(i*47+t*14)%(W+300)-130,y=203+sin(i*9)*28+sin(t+i)*4;
+ line(x-9,y+sin(t*3+i)*4,x,y+3,'#3c4455',2);line(x,y+3,x+9,y+sin(t*3+i)*4,'#3c4455',2)}
+ let lx=W*.22-p*.11;
+ poly('#35475a',lx-170,428,lx-46,388,lx+20,380,lx+125,428);
+ poly('#ffcfaa',lx-16,392,lx-9,306,lx+9,306,lx+16,392);rect(lx-14,290,28,20,'#273c4d');rect(lx-9,293,18,13,'#fff2bc');poly('#273c4d',lx-17,290,lx,275,lx+17,290);glow(lx,298,54,'#ffd586');
+ for(let i=0;i<42;i++){let x=1800+i*10-cam;if(x>-100&&x<W+100)pine(x,589,155+rand(i)*240,i%2?'#214252':'#183644')}
+ for(let x of [620,1270,3190,3420,3650])house(x-cam,578,x===1270?1.25:1,x===620?'#a95e4f':'#a68b7c');
+ rect(0,564,W,31,'#273c47');rect(0,564,W,5,'#797476');grad(595,205,'#60565a','#0a2332');
+ for(let i=0;i<10;i++)for(let x=-(cam+i%2*44)%90-90;x<W;x+=90)rect(x,599+i*16,87,14,i%2?'#b8978422':'#171d302a');
+ for(let [pos] of stops){
+ let x=pos-cam+80;rect(x-4,387,8,209,'#172d3d');rect(x-16,358,32,38,'#1d3342');rect(x-11,362,22,27,'#ffe9ad');poly('#172d3d',x-22,358,x,336,x+22,358);
+ glow(x,375,92,'#ffc46999');glow(x,600,83,'#ffbb6655')}
+ let b=2700-cam;for(let i of [-58,58])rect(b+i,506,7,96,'#132938');
+ for(let i=0;i<3;i++)rect(b-73,503+i*13,150,10,'#924e37');
+ rect(b-75,data.raised?520:555,152,data.raised?38:10,'#bb7952');
+ g.globalAlpha=rain*.53;rect(0,0,W,800,'#183655');g.globalAlpha=1;
+ for(let i=0;i<rain*510;i++){let y=(rand(i)*800+t*570)%800,x=(rand(i+1)*W-y*.19+W)%W;line(x,y,x-3,y+16,'#cbeaff66')}
+ for(let a of data.threads){
+ let u=Math.min(a.a,a.b)-cam,v=Math.max(a.a,a.b)-cam,k=colors[a.m];
+ if(v<0||u>W)continue;
+ for(let x=Math.max(u,0);x<=Math.min(v,W);x+=4){
+ let y=591+sin((x+cam)*.043+t)*6;
+ rect(x,y-4,5,10,k+'32');rect(x,y,5,2,k)}
+ for(let x of [u,v]){glow(x,591,29,k+'bc');dot(x,591,4,k)}
+ }
+ // The walker
+ g.save();g.translate(X,608);g.scale(dir||1,1);
+ for(let n of [-1,1])line(0,-40,n*sin(step)*15,0,'#101d2a',9);
+ poly('#172337',-12,-84,11,-84,19,-32,-22,-32);dot(1,-96,14,'#152335');
+ rect(-13,-84,28,7,'#ffae62');poly('#e88a51',-10,-84,-49,-75+sin(t*3)*4,-33,-71,-10,-77);g.restore();
+ for(let i=0;i<W/6;i++){let x=i*6;line(x,760,x+sin(i)*18,735-rand(i)*62,'#112837',5)}
+ rect(0,744,W,56,'#112837');
+ $('mood').style.setProperty('--tone',colors[data.mood]);
+ let [pos,name]=nearest(),near=Math.abs(pos-p)<=105;
+ label('place',name);
+ $('use').disabled=!near;$('use').style.opacity=near?1:.5;
+ label('use',near&&pos===2700&&wet?(data.raised?'Lower':'Lift'):'Listen');
+ let memory=data.threads.find(a=>a!==active&&Math.abs(a.b-p)<24);
+ label('hint',!saved?'Storage unavailable • session only':memory?memory.m+' • '+(memory.wet?'Rain':'Sunlight')+' • '+new Date(memory.date).toLocaleDateString():active?'Walk, then tie your thread':matchMedia('(pointer:coarse)').matches||innerWidth<650?'Tap either side to walk · Tap again to stop':'← →  Walk      ·      T  Trace      ·      E  Interact      ·      R  Weather');
+ if(t>until&&$('caption').textContent)$('caption').textContent='';
+ requestAnimationFrame(frame)
+}
+say(data.threads.length?'The shore kept your light.':'Tap the right side to walk to the next light.');
+requestAnimationFrame(frame)
+</script>
+</html>
